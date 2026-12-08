@@ -8,8 +8,12 @@ export JAVA_HOME ANDROID_HOME
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 
 GRADLE="${GRADLE:-/home/reich/.gradle/wrapper/dists/gradle-8.8-all/6gdy1pgp427xkqcjbxw3ylt6h/gradle-8.8/bin/gradle}"
-if [ ! -x "$GRADLE" ] && command -v gradle >/dev/null 2>&1; then
-    GRADLE="$(command -v gradle)"
+if [ ! -x "$GRADLE" ]; then
+    if [ -x ./gradlew ]; then
+        GRADLE=./gradlew
+    elif command -v gradle >/dev/null 2>&1; then
+        GRADLE="$(command -v gradle)"
+    fi
 fi
 
 if [ ! -f local.properties ]; then
