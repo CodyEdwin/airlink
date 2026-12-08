@@ -154,6 +154,13 @@ fun StageScreen(
                                 color = Air.TextSecondary,
                                 textAlign = TextAlign.Center
                             )
+                            Spacer(Modifier.height(7.dp))
+                            Text(
+                                text = "If the network blocks device-to-device traffic, try a phone hotspot instead.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Air.TextMuted,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }

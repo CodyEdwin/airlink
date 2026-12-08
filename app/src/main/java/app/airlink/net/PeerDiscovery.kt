@@ -189,11 +189,17 @@ class PeerDiscovery(
 
         var changed = false
         synchronized(lock) {
+            val previous = peerMap[id]
             peerMap[id] = peer
             val now = System.currentTimeMillis()
             val before = peerMap.size
             peerMap.entries.removeAll { now - it.value.lastSeen > PEER_TTL_MS }
-            changed = before != peerMap.size || peerMap[id]?.lastSeen != peer.lastSeen
+            changed = previous == null ||
+                peerMap.size != before ||
+                previous.name != peer.name ||
+                previous.model != peer.model ||
+                previous.ip != peer.ip ||
+                previous.port != peer.port
         }
         if (changed) publish()
     }

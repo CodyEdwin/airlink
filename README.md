@@ -8,7 +8,7 @@ cloud upload, no pairing codes.
 
 Grab the signed APK from the latest release:
 
-**[Download AirLink 1.0.0](https://github.com/CodyEdwin/airlink/releases/latest/download/AirLink-1.0.0.apk)**
+**[Download AirLink 1.0.1](https://github.com/CodyEdwin/airlink/releases/latest/download/AirLink-1.0.1.apk)**
 
 Requires Android 10 or newer.
 

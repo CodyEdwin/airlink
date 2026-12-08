@@ -161,6 +161,13 @@ fun HomeScreen(
                         color = Air.TextSecondary,
                         textAlign = TextAlign.Center
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Still nothing? Some Wi-Fi networks block device-to-device traffic. Try connecting both phones to one phone's hotspot.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Air.TextMuted,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
             Spacer(Modifier.weight(1f))
