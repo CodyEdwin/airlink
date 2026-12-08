@@ -8,7 +8,7 @@ cloud upload, no pairing codes.
 
 Grab the signed APK from the latest release:
 
-**[Download AirLink 1.0.1](https://github.com/CodyEdwin/airlink/releases/latest/download/AirLink-1.0.1.apk)**
+**[Download AirLink 1.0.2](https://github.com/CodyEdwin/airlink/releases/latest/download/AirLink-1.0.2.apk)**
 
 Requires Android 10 or newer.
 
@@ -48,7 +48,10 @@ with build-tools 35.0.1. Local release signing reads an optional, gitignored
 
 - **Discovery** — each app sends a small JSON beacon over UDP every 1.5 s to
   port `47821`, using broadcast, the subnet-directed broadcast, and multicast
-  `224.0.0.167`. Peers expire after 6.5 s without a beacon.
+  `224.0.0.167`. Peers expire after 6.5 s without a beacon. If broadcast or
+  multicast is filtered, a unicast sweep of the local subnet and rate-limited
+  direct replies still find peers. This matters on Android hotspots, where the
+  host's broadcasts often do not reach clients.
 - **Transfer** — each app runs a TCP server on a random port advertised in its
   beacon. The sender connects, sends a JSON offer, and waits for the receiver
   to accept. Control messages are JSON lines; file payloads are streamed raw
@@ -61,7 +64,10 @@ with build-tools 35.0.1. Local release signing reads an optional, gitignored
 
 - Both devices must be on the **same Wi-Fi network** and have AirLink **open**
   to appear in each other's lists.
-- Some public/hotel Wi-Fi networks enable client isolation, which blocks
+- On an Android hotspot, install **1.0.2 or newer on both phones**. The hotspot
+  host replies with unicast so clients can see it; the host usually sees clients
+  already.
+- Some public/hotel Wi-Fi networks enable client isolation, which blocks all
   device-to-device traffic; AirLink cannot work on those networks.
 - Receiver must accept each request. Requests auto-decline after 55 seconds.
 - Transfers use the local network directly; they are not end-to-end encrypted

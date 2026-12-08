@@ -41,6 +41,7 @@ class PeerDiscovery(
     val peers: StateFlow<List<Peer>> = _peers
 
     private val peerMap = LinkedHashMap<String, Peer>()
+    private val lastReplyAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val lock = Any()
     private var socket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -70,6 +71,7 @@ class PeerDiscovery(
             launch { receiveLoop(s) }
             launch { beaconLoop(s) }
             launch { pruneLoop() }
+            launch { sweepLoop(s) }
         }
     }
 
@@ -103,19 +105,83 @@ class PeerDiscovery(
     }
 
     private fun sendBeacon(s: DatagramSocket) {
-        val payload = JSONObject()
-            .put("proto", PROTOCOL)
-            .put("id", selfId)
-            .put("name", selfName().take(48))
-            .put("model", selfModel.take(48))
-            .put("port", selfPort())
-            .toString()
-            .toByteArray(Charsets.UTF_8)
-
+        val payload = beaconPayload()
         trySend(s, payload, InetAddress.getByName("255.255.255.255"))
         directedBroadcast()?.let { trySend(s, payload, it) }
         trySend(s, payload, InetAddress.getByName(MULTICAST_GROUP))
     }
+
+    private fun beaconPayload(): ByteArray = JSONObject()
+        .put("proto", PROTOCOL)
+        .put("id", selfId)
+        .put("name", selfName().take(48))
+        .put("model", selfModel.take(48))
+        .put("port", selfPort())
+        .toString()
+        .toByteArray(Charsets.UTF_8)
+
+    /**
+     * Some routers drop broadcast and multicast between clients while still
+     * allowing unicast. Sweep the local subnet and talk to each host directly
+     * so AirLink keeps working on those networks.
+     */
+    private suspend fun sweepLoop(s: DatagramSocket) {
+        while (scope.isActive && running) {
+            val net = localNetwork()
+            if (net != null) {
+                val payload = beaconPayload()
+                var sent = 0
+                var host = net.first
+                while (host <= net.last && running) {
+                    if (host != net.ip) {
+                        trySend(s, payload, intToInetAddress(host))
+                        sent++
+                        if (sent % 16 == 0) delay(20)
+                    }
+                    host++
+                }
+            }
+            delay(if (_peers.value.isEmpty()) SWEEP_INTERVAL_MS else SWEEP_WITH_PEERS_MS)
+        }
+    }
+
+    private data class LocalNetwork(val ip: Long, val first: Long, val last: Long)
+
+    private fun localNetwork(): LocalNetwork? {
+        return try {
+            val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+            val dhcp = wifi.dhcpInfo ?: return null
+            if (dhcp.ipAddress == 0 || dhcp.netmask == 0) return null
+
+            val ip = dhcp.ipAddress.toLong() and 0xFFFFFFFFL
+            val mask = dhcp.netmask.toLong() and 0xFFFFFFFFL
+            if (mask == 0xFFFFFFFFL) return null
+
+            val network = ip and mask
+            var first = network + 1
+            var last = (network or (mask.inv() and 0xFFFFFFFFL)) - 1
+            if (last < first) return null
+
+            // A /16 (or wider) would be too many probes; fall back to the local /24.
+            if (last - first > 512L) {
+                val prefix = ip and 0xFFFFFF00L
+                first = prefix + 1
+                last = prefix + 254
+            }
+            LocalNetwork(ip = ip, first = first, last = last)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun intToInetAddress(value: Long): InetAddress = InetAddress.getByAddress(
+        byteArrayOf(
+            (value and 0xFF).toByte(),
+            ((value shr 8) and 0xFF).toByte(),
+            ((value shr 16) and 0xFF).toByte(),
+            ((value shr 24) and 0xFF).toByte()
+        )
+    )
 
     /**
      * Some Wi-Fi access points drop 255.255.255.255 but accept the subnet's
@@ -127,14 +193,7 @@ class PeerDiscovery(
             val dhcp = wifi.dhcpInfo ?: return null
             if (dhcp.ipAddress == 0 || dhcp.netmask == 0) return null
             val broadcast = (dhcp.ipAddress and dhcp.netmask) or dhcp.netmask.inv()
-            InetAddress.getByAddress(
-                byteArrayOf(
-                    (broadcast and 0xFF).toByte(),
-                    ((broadcast ushr 8) and 0xFF).toByte(),
-                    ((broadcast ushr 16) and 0xFF).toByte(),
-                    ((broadcast ushr 24) and 0xFF).toByte()
-                )
-            )
+            intToInetAddress(broadcast.toLong() and 0xFFFFFFFFL)
         } catch (_: Throwable) {
             null
         }
@@ -153,7 +212,7 @@ class PeerDiscovery(
             try {
                 val packet = DatagramPacket(buffer, buffer.size)
                 s.receive(packet)
-                handlePacket(packet)
+                handlePacket(packet, s)
             } catch (_: Throwable) {
                 if (!running) break
                 delay(200)
@@ -161,7 +220,7 @@ class PeerDiscovery(
         }
     }
 
-    private fun handlePacket(packet: DatagramPacket) {
+    private fun handlePacket(packet: DatagramPacket, s: DatagramSocket) {
         if (packet.length <= 0 || packet.length > 2048) return
         val rawIp = packet.address?.hostAddress ?: return
         if (rawIp.contains(':')) return // IPv4 only for transfer connections
@@ -202,6 +261,15 @@ class PeerDiscovery(
                 previous.port != peer.port
         }
         if (changed) publish()
+
+        // Reply directly so a peer whose broadcast/multicast is filtered still
+        // learns about us. Rate-limited per IP to avoid beacon ping-pong.
+        val now = System.currentTimeMillis()
+        val lastReply = lastReplyAt[rawIp] ?: 0L
+        if (now - lastReply >= REPLY_COOLDOWN_MS) {
+            lastReplyAt[rawIp] = now
+            trySend(s, beaconPayload(), packet.address)
+        }
     }
 
     private suspend fun pruneLoop() {
@@ -252,5 +320,8 @@ class PeerDiscovery(
         private const val MULTICAST_GROUP = "224.0.0.167"
         private const val BEACON_INTERVAL_MS = 1500L
         private const val PEER_TTL_MS = 6500L
+        private const val SWEEP_INTERVAL_MS = 8_000L
+        private const val SWEEP_WITH_PEERS_MS = 25_000L
+        private const val REPLY_COOLDOWN_MS = 8_000L
     }
 }
